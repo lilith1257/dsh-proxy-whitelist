@@ -1,0 +1,21 @@
+# dsh-proxy-whitelist — the loader row this bundle contributes.
+#
+# A patch replaces the targeted row's whole `config`, so this bundle only adds
+# its own row. Edit the values below in your profile's cordis.patch.yml (or in
+# Settings → Plugins once the row is live), then restart DSH.
+#
+#   config:
+#     enabled: true
+#     proxy: http://127.0.0.1:7890    # your local proxy client's HTTP port
+#     include:
+#       - .d1api.xin                  # .host = the host and every subdomain below it
+#       - api.commandcode.ai          # a bare host = exactly that host
+#       - "*.sta1n.cn"                # *.host = subdomains only, not the apex
+#     exclude: []                     # always direct, wins over include
+#
+# A missing/omitted include list proxies nothing, which is what "safe to
+# install" means here: the plugin can be mounted before it is configured.
+
+- insert:
+    - id: proxy-whitelist
+      name: dsh-proxy-whitelist
