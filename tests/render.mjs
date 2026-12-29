@@ -51,11 +51,28 @@ async function loadClient(React) {
   await import(`../lib/client.js?render=${Math.random()}`)
   delete globalThis.window
   assert.equal(typeof factory, 'function')
-  return factory((id) => {
+  const client = factory((id) => {
     if (id === 'react') return React
     if (id === '@deepseek-ai/dsh-client-ui-primitives') throw new Error('no primitives')
     throw new Error(`unexpected require ${id}`)
   })
+  // The small fixtures below record per-field changes. The rc.2 UI test
+  // exercises native batched mutations and the expected revision separately.
+  const apply = client.apply
+  client.apply = ctx => apply({ ...ctx, configForms: { get(id) {
+    const form = ctx.configForms.get(id)
+    if (form && !form.mutate) {
+      form.mutate = async ops => {
+        for (const op of ops) {
+          const result = op.op === 'set' ? await form.set(op.path[0], op.value) : await form.unset(op.path[0])
+          if (!result) return false
+        }
+        return true
+      }
+    }
+    return form
+  } } })
+  return client
 }
 
 const React = makeReact()
@@ -101,15 +118,15 @@ client.apply(ctx)
 // Every seat's renderer must produce markup without throwing, in both views.
 for (const [spec, render] of registered) {
   const face = spec.inject()
-  assert.equal(typeof face.t.title, 'string', `${spec.name}: dictionary missing`)
+  assert.equal(typeof face.labels.title, 'string', `${spec.name}: dictionary missing`)
   for (const view of ['page', 'summary']) {
-    const output = textOf(render({ ...face, view, chrome: spec.name === 'settings.plugins.tab' }))
+    const output = textOf(render({ ...face, view, chrome: spec.name === 'plugins.item' }))
     assert.ok(output.trim().length > 0, `${spec.name}/${view} rendered nothing`)
   }
 }
 
-// The page view of the settings tab must carry the controls a reader needs.
-const [settingsTab, renderSettings] = registered.find(([spec]) => spec.name === 'settings.plugins.tab')
+// The plugin page must carry the controls a reader needs.
+const [settingsTab, renderSettings] = registered.find(([spec]) => spec.name === 'plugins.item')
 const page = renderSettings({ ...settingsTab.inject(), view: 'page' })
 const flattened = renderTree(page).join(' ')
 assert.ok(flattened.includes('代理白名单'), 'page names itself')
@@ -130,7 +147,7 @@ const englishRender = (() => {
     },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  return registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  return registry.find(([spec]) => spec.name === 'plugins.item')
 })()
 
 const englishPage = textOf(englishRender[1]({ ...englishRender[0].inject(), view: 'page' }))
@@ -154,7 +171,7 @@ const withChannels = (() => {
     locale: ctx.locale,
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  return registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  return registry.find(([spec]) => spec.name === 'plugins.item')
 })()
 const pickerPage = textOf(withChannels[1]({ ...withChannels[0].inject(), view: 'page' }))
 assert.ok(pickerPage.includes('已配置的渠道'), 'the channel section renders')
@@ -194,7 +211,7 @@ const firstPaint = (() => {
     },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const markup = textOf(tab[1]({ ...tab[0].inject(), view: 'page' }))
   // The advanced textarea echoes the include list; the stored host must be in it
   // without anyone having touched the form.
@@ -229,7 +246,7 @@ const lateScope = (() => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   return { face: tab[0].inject(), scope, writes }
 })()
 
@@ -258,7 +275,7 @@ const rebound = (() => {
     configForms: forms,
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const before = face.store.getSnapshot().fields.include
   published = true
@@ -337,7 +354,7 @@ const renamedRow = (async () => {
     configForms: { get: (id) => (id === 'renamed-row' ? otherScope : undefined) },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const before = face.store.getSnapshot().fields.include
   const previousFetch = globalThis.fetch
@@ -377,7 +394,7 @@ const unavailableScope = (() => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const baseline = face.store.getSnapshot().baseline
   face.actions.toggleChannel('cdn.sta1n.cn', true, [{ key: 'sta1n', host: 'cdn.sta1n.cn' }])
@@ -413,7 +430,7 @@ const unionCase = (() => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   // A host typed through the escape hatch while the baseline was still unknown.
   face.actions.edit('include', 'typed.early.host')
@@ -446,7 +463,7 @@ const latchCase = (() => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   face.actions.toggleChannel('drop.host', false, [{ key: 'd', host: 'drop.host' }])
   const afterUntick = face.store.getSnapshot().fields.include
@@ -477,7 +494,7 @@ const unreadableCase = (async () => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   face.actions.edit('include', '')
   await face.actions.save()
@@ -505,7 +522,7 @@ const scalarWhileLoading = (async () => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   face.actions.edit('enabled', false)
   await face.actions.save()
@@ -533,7 +550,7 @@ const excludeWhileLoading = (async () => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   face.actions.edit('exclude', 'only.this.one')
   await face.actions.save()
@@ -562,7 +579,7 @@ const resetWhileUnreadable = (async () => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const baseline = face.store.getSnapshot().baseline
   await face.actions.reset('include')
@@ -595,7 +612,7 @@ const suffixViaProduction = (() => {
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const channels = [
     { key: 'sta1n', host: 'cdn.sta1n.cn' },
@@ -630,7 +647,7 @@ assert.equal(suffixViaProduction, 'api.sta1n.cn', 'unticking one host under a su
     configForms: { get: () => scope },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   face.actions.edit('proxy', 'http://127.0.0.1:7890/proxy')
   await face.actions.save()
@@ -656,7 +673,7 @@ assert.equal(suffixViaProduction, 'api.sta1n.cn', 'unticking one host under a su
     effect: (factory) => { factory(); return () => {} },
     slots: { inject: (_n, cb) => cb(), register: (spec, render) => { registry.push([spec, render]); return () => {} } },
   })
-  const tab = registry.find(([spec]) => spec.name === 'settings.plugins.tab')
+  const tab = registry.find(([spec]) => spec.name === 'plugins.item')
   const face = tab[0].inject()
   const previousFetch = globalThis.fetch
   globalThis.fetch = async () => ({

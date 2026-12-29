@@ -382,21 +382,20 @@ await test('apply() registers one disposer and injects tools optionally', async 
   assert.equal(mod.name, 'proxy-whitelist')
   assert.equal(mod.fieldVolatility, 'configured')
   assert.equal(effects.length, 1)
-  // Two optional seams are attempted: the model-facing tool and the card's
-  // loopback bridge. A profile that serves neither still runs the plugin.
-  assert.deepEqual(injected, [['webServer'], ['tools']])
+  // The dispatcher can run without a settings service, web UI or tools.
+  assert.deepEqual(injected, [['settings'], ['webServer'], ['connection'], ['tools']])
   assert.ok(logs.some((m) => m.includes('loaded as "proxy-whitelist"')), logs.join('|'))
-  assert.ok(logs.some((m) => m.includes('every request is direct')), logs.join('|'))
+  assert.ok(logs.some((m) => m.includes('using DSH routing')), logs.join('|'))
   // The disposer must be safe to call twice: a host may dispose a fiber that
   // already raced its own teardown.
   await effects[0]()
   await effects[0]()
 })
 
-// The bad entry is reported by name at load. Routing stays off here because it
+// The bad entry is reported by index at load. Routing stays off here because it
 // was the *only* rule — the sibling case (one bad among several good) is covered
 // below by "a malformed entry is reported and the rest keep routing".
-await test('a malformed rule is reported at load by its text', async () => {
+await test('a malformed rule is reported by position, without logging pasted credentials', async () => {
   const logs = []
   const ctx = {
     fiber: { entry: { options: { id: 'proxy-whitelist' } } },
@@ -408,9 +407,10 @@ await test('a malformed rule is reported at load by its text', async () => {
     inject: () => {},
   }
   const mod = await import('../lib/index.js')
-  mod.apply(ctx, { enabled: true, proxy: 'http://127.0.0.1:9', include: ['http://nope.example.com'], exclude: [] })
+  mod.apply(ctx, { enabled: true, proxy: 'http://127.0.0.1:9', include: ['https://nope.example.com/?token=private-test'], exclude: [] })
   await new Promise((resolve) => setTimeout(resolve, 300))
-  assert.ok(logs.some((m) => m.includes('include entry rejected')), logs.join('|'))
+  assert.ok(logs.some((m) => m.includes('include entry rejected at #1')), logs.join('|'))
+  assert.doesNotMatch(logs.join('|'), /private-test/)
 })
 
 await test('turning the plugin off restores the previous dispatcher', async () => {
@@ -513,6 +513,7 @@ await test('sameList compares element-wise', async () => {
 // ── bridge ──────────────────────────────────────────────────────────────────
 
 console.log('bridge')
+const owner = { principal: { kind: 'owner' } }
 
 await test('the bridge gates every route on a loopback request', async () => {
   const { makeBridgeRoutes } = await import('../lib/bridge.js')
@@ -524,11 +525,14 @@ await test('the bridge gates every route on a loopback request', async () => {
     test: async (url) => ({ url, proxied: true, reason: 'include', rule: 'a.test' }),
     reload: async () => {},
   })
-  assert.equal(routes.length, 4)
+  assert.equal(routes.length, 7)
   for (const route of routes) assert.equal(route.kind, 'exact')
   assert.deepEqual(routes.map((route) => route.path), [
     '/api/dsh-proxy-whitelist/describe',
+    '/api/dsh-proxy-whitelist/policy',
+    '/api/dsh-proxy-whitelist/node',
     '/api/dsh-proxy-whitelist/test',
+    '/api/dsh-proxy-whitelist/probe',
     '/api/dsh-proxy-whitelist/reload',
     '/api/dsh-proxy-whitelist/channels',
   ])
@@ -566,7 +570,7 @@ await test('a route answers describe with the live status', async () => {
   // The handler needs a writable res; the JSON helper above records the body.
   res.setHeader = () => {}
   res.end = (body) => calls.push(JSON.parse(body))
-  await describe.handler(req, res)
+  await describe.handler(req, res, owner)
   assert.equal(calls[0].ok, true)
   assert.equal(calls[0].value.entryId, 'proxy-whitelist')
   assert.equal(calls[0].value.status.installed, true)
@@ -592,7 +596,7 @@ await test('describe does not echo a proxy password from the config', async () =
     socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() {},
   }
-  await describe.handler(req, res)
+  await describe.handler(req, res, owner)
   assert.ok(!JSON.stringify(body).includes('s3cr3t'), 'no password anywhere in the response')
   assert.ok(body.value.config.proxy.includes('***'), 'the config proxy is redacted')
   assert.equal(body.value.config.include.length, 1, 'the rest of the config is intact')
@@ -619,10 +623,10 @@ await test('client apply() registers four seats and a dictionary', async () => {
   assert.equal(typeof locales[0][1].zh.title, 'string')
   assert.equal(typeof locales[0][1].en.title, 'string')
   assert.deepEqual(registrations.map(([spec]) => spec.name), [
-    'settings.plugins.tab',
     'plugins.item',
     'plugins.bundle.config',
     'plugins.row.config',
+    'settings.section',
   ])
   const bundle = registrations.find(([spec]) => spec.name === 'plugins.bundle.config')
   assert.equal(bundle[0].key, 'dsh-proxy-whitelist', 'the bundle seat is keyed by package name')
@@ -657,19 +661,20 @@ await test('the bridge exposes the deployment\'s channels', async () => {
     headers: { host: '127.0.0.1:52963' },
     socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() {},
-  }, res)
+  }, res, owner)
   assert.equal(bodies[0].ok, true)
   assert.deepEqual(bodies[0].value.channels.map((c) => c.host), ['cdn.sta1n.cn'])
 })
 
-await test('a ticked channel is written as a dot rule that covers its subdomains', async () => {
+await test('the channel picker recognizes the apex of an existing suffix rule', async () => {
   const client = await loadClient()
   // The card's own helper, exercised without React.
   const parseHosts = client.__internals.parseHosts
-  const covered = (list, host) => parseHosts(list).some((entry) => entry.toLowerCase().replace(/^\./, '').replace(/^\*\./, '') === host)
+  const covered = (list, host) => parseHosts(list).some(entry => client.__internals.ruleFor(entry, host))
   assert.equal(covered('.cdn.sta1n.cn', 'cdn.sta1n.cn'), true)
   assert.equal(covered('cdn.sta1n.cn', 'cdn.sta1n.cn'), true)
-  assert.equal(covered('*.sta1n.cn', 'cdn.sta1n.cn'), false, 'a wildcard does not cover a bare host check')
+  assert.equal(covered('*.sta1n.cn', 'cdn.sta1n.cn'), true)
+  assert.equal(covered('*.sta1n.cn', 'sta1n.cn'), false, 'a wildcard does not cover the apex')
 })
 await test('ruleFor reports which include rule covers a channel host', async () => {
   const { ruleFor: ruleForFn } = (await loadClient()).__internals
@@ -841,7 +846,7 @@ await test('a proxy URL with credentials is redacted everywhere it is reported',
   // A URI without userinfo is unchanged, port and path included.
   assert.equal(redactProxyUri('http://127.0.0.1:7890/'), 'http://127.0.0.1:7890/')
   assert.equal(redactProxyUri(''), '')
-  assert.equal(redactProxyUri('not a uri'), 'not a uri')
+  assert.equal(redactProxyUri('not a uri'), '[invalid proxy]')
 })
 
 await test('the router status never carries the proxy password', async () => {
@@ -1294,7 +1299,7 @@ await test('a refused proxy URL never echoes its password back', () => {
     assert.ok(!verdict.error.includes('s3cr3t') && !verdict.error.includes('pw@'), 'no credential in: ' + verdict.error)
   }
   // A string that is not a URL at all still gets its userinfo stripped.
-  assert.equal(checkProxyUrl('not a url user:pw@host').error.includes('user:pw@host'), true, 'plain text is left alone')
+  assert.doesNotMatch(checkProxyUrl('not a url user:pw@host').error, /user:pw@host/)
 })
 
 await test('an IPv6 rule is canonicalized so it can actually match', () => {
@@ -1351,7 +1356,7 @@ await test('the bridge /test route returns a routing decision, not an error', as
         yield Buffer.from(JSON.stringify({ url: 'https://api.commandcode.ai/v1/chat/completions' }))
       },
     }
-    await route.handler(req, { setHeader() {}, end: (text) => { body = JSON.parse(text) } })
+    await route.handler(req, { setHeader() {}, end: (text) => { body = JSON.parse(text) } }, owner)
     assert.equal(body.ok, true, 'the route succeeded: ' + JSON.stringify(body))
     assert.equal(body.value.proxied, true, 'a listed host resolves to proxied')
     assert.equal(body.value.rule, 'api.commandcode.ai')
@@ -1386,7 +1391,7 @@ await test('the /test route says "not routing" when the router is not routing', 
       yield Buffer.from(JSON.stringify({ url: 'https://api.commandcode.ai/v1/chat/completions' }))
     },
   }
-  await route.handler(req, { setHeader() {}, end: (text) => { body = JSON.parse(text) } })
+  await route.handler(req, { setHeader() {}, end: (text) => { body = JSON.parse(text) } }, owner)
   assert.equal(body.ok, true, 'still answers: ' + JSON.stringify(body))
   assert.equal(body.value.proxied, false, 'and does not claim a proxy hop that will not happen')
   assert.equal(body.value.reason, 'not-routing')

@@ -1,0 +1,21 @@
+# DSH 代理示例。请将端口改为你的实际代理端口。
+# 规则只影响当前 DSH 进程的默认网络请求。
+mode: rule
+proxies:
+  - name: 本地 HTTP
+    type: http
+    server: 127.0.0.1
+    port: 7890
+  - name: 本地 SOCKS5
+    type: socks5
+    server: 127.0.0.1
+    port: 1080
+proxy-groups:
+  - name: 模型出口
+    type: select
+    proxies: [本地 HTTP, 本地 SOCKS5, DIRECT]
+rules:
+  - DOMAIN,api.deepseek.com,模型出口
+  - DOMAIN-SUFFIX,example.com,本地 HTTP
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - MATCH,DIRECT

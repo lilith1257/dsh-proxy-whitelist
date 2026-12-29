@@ -6,15 +6,16 @@
 #
 #   config:
 #     enabled: true
+#     mode: whitelist             # whitelist, rule, global or direct
 #     proxy: http://127.0.0.1:7890    # your local proxy client's HTTP port
 #     include:
 #       - .d1api.xin                  # .host = the host and every subdomain below it
 #       - api.commandcode.ai          # a bare host = exactly that host
 #       - "*.sta1n.cn"                # *.host = subdomains only, not the apex
-#     exclude: []                     # always direct, wins over include
+#     exclude: []                     # inherit original DSH policy, wins over include
 #
-# A missing/omitted include list proxies nothing, which is what "safe to
-# install" means here: the plugin can be mounted before it is configured.
+# The default whitelist is empty. For named routes open Settings → DSH proxy.
+# Import examples/dsh-clash.yaml through that page, not as a Cordis patch.
 
 - insert:
     - id: proxy-whitelist
